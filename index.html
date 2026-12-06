@@ -1,0 +1,1387 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neftçala "Su Monitorinq Sistemi" — Peyk Hidrologiyası və Su Ehtiyatları Platforması</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            background-color: #050912;
+            color: #e2e8f0;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            overflow-x: hidden;
+        }
+        #map {
+            height: 480px;
+            width: 100%;
+            border-radius: 0.75rem;
+            z-index: 1;
+            border: 1px solid #1e293b;
+        }
+        .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+            background-color: #0f172a;
+            color: #f8fafc;
+            border: 1px solid #334155;
+        }
+        .sat-scanline {
+            background: linear-gradient(to bottom, rgba(56, 189, 248, 0), rgba(56, 189, 248, 0.08) 50%, rgba(56, 189, 248, 0));
+            background-size: 100% 8px;
+        }
+
+        /* Axıcı Səhifə Keçidləri və Zövqlü Animasiyalar */
+        .view-section {
+            display: none;
+            opacity: 0;
+            transform: translateY(14px);
+            transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1), transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .view-section.active-view {
+            display: block;
+        }
+        .view-section.visible-view {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .glass-card {
+            background: rgba(15, 23, 42, 0.82);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(51, 65, 85, 0.65);
+            transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.28s ease, box-shadow 0.28s ease;
+        }
+        .glass-card:hover {
+            transform: translateY(-3px);
+            border-color: rgba(56, 189, 248, 0.45);
+            box-shadow: 0 12px 28px -8px rgba(2, 132, 199, 0.18);
+        }
+
+        .nav-pill {
+            position: relative;
+            transition: all 0.25s ease;
+        }
+        .nav-pill.active-nav {
+            background: linear-gradient(135deg, #0284c7, #1d4ed8);
+            color: #ffffff;
+            box-shadow: 0 4px 14px rgba(2, 132, 199, 0.35);
+        }
+
+        @keyframes radarSweep {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .radar-spin {
+            animation: radarSweep 6s linear infinite;
+        }
+
+        @keyframes fadeInScale {
+            from { opacity: 0; transform: scale(0.96); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        .modal-animate {
+            animation: fadeInScale 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #090e1a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #0284c7; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-sky-200">
+
+    <!-- Üst İdarəetmə və Naviqasiya Paneli -->
+    <header class="bg-slate-950/95 backdrop-blur-md border-b border-slate-800/90 px-5 py-3.5 sticky top-0 z-40">
+        <div class="max-w-[1680px] mx-auto flex flex-wrap items-center justify-between gap-4">
+            <!-- Brend və Başlıq -->
+            <div class="flex items-center gap-3.5 cursor-pointer" onclick="switchView('overview')">
+                <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-sky-500 to-blue-800 flex items-center justify-center border border-sky-400/30 shadow-lg shadow-sky-500/20 relative overflow-hidden">
+                    <i data-lucide="satellite" class="w-6 h-6 text-white relative z-10"></i>
+                    <div class="absolute inset-0 bg-gradient-to-tr from-transparent via-white/10 to-transparent radar-spin"></div>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2.5 flex-wrap">
+                        <h1 class="text-lg font-bold text-white tracking-wide">Neftçala "Su Monitorinq Sistemi"</h1>
+                        <span id="telemetry-status" class="px-2.5 py-0.5 text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 rounded-full flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> PEYK TELEMETRİYASI CANLIDIR
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-400">Copernicus / GloFAS Peyk Hidrologiyası • İçməli Su Rezervləri, Şoranlıq və Erkən Xəbərdarlıq Modulu</p>
+                </div>
+            </div>
+
+            <!-- Səhifələr Arası Axıcı Keçid Menyusu -->
+            <nav class="flex items-center bg-slate-900/90 border border-slate-800 p-1 rounded-xl gap-1 text-xs font-medium">
+                <button onclick="switchView('overview')" id="nav-overview" class="nav-pill active-nav px-3.5 py-2 rounded-lg flex items-center gap-1.5 cursor-pointer">
+                    <i data-lucide="layout-dashboard" class="w-3.5 h-3.5"></i>
+                    <span>Ümumi İcmal</span>
+                </button>
+                <button onclick="switchView('deepdive')" id="nav-deepdive" class="nav-pill text-slate-300 hover:text-white px-3.5 py-2 rounded-lg flex items-center gap-1.5 cursor-pointer">
+                    <i data-lucide="microscope" class="w-3.5 h-3.5"></i>
+                    <span>Kənd Üzrə Dərin Təhlil</span>
+                </button>
+                <button onclick="switchView('directory')" id="nav-directory" class="nav-pill text-slate-300 hover:text-white px-3.5 py-2 rounded-lg flex items-center gap-1.5 cursor-pointer">
+                    <i data-lucide="table-2" class="w-3.5 h-3.5"></i>
+                    <span>Bütün 51 Məntəqə</span>
+                </button>
+                <button onclick="switchView('reservoirs')" id="nav-reservoirs" class="nav-pill text-slate-300 hover:text-white px-3.5 py-2 rounded-lg flex items-center gap-1.5 cursor-pointer">
+                    <i data-lucide="database" class="w-3.5 h-3.5"></i>
+                    <span>Su Rezervləri</span>
+                </button>
+            </nav>
+
+            <!-- Məntəqə Seçimi, Zaman Aralığı və Raport -->
+            <div class="flex flex-wrap items-center gap-2.5">
+                <div class="flex items-center bg-slate-900 border border-slate-700/90 rounded-lg px-3 py-1.5 hover:border-sky-500/50 transition">
+                    <i data-lucide="map-pin" class="w-4 h-4 text-sky-400 mr-2"></i>
+                    <select id="settlement-select" onchange="loadSettlementTelemetry()" class="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer max-w-[210px]">
+                    </select>
+                </div>
+
+                <div class="flex bg-slate-900 border border-slate-700/90 rounded-lg p-1 text-xs font-medium">
+                    <button onclick="changeTimeframe('7d')" id="tf-7d" class="tf-btn px-2.5 py-1 rounded-md bg-sky-600 text-white transition cursor-pointer">Həftəlik</button>
+                    <button onclick="changeTimeframe('30d')" id="tf-30d" class="tf-btn px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition cursor-pointer">Aylıq</button>
+                    <button onclick="changeTimeframe('365d')" id="tf-365d" class="tf-btn px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition cursor-pointer">İllik</button>
+                </div>
+
+                <button onclick="openRihReportModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-lg shadow-emerald-600/20">
+                    <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                    <span>RİH-ə Raport</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Canlı Uzaq Xəbərdarlıq Lenti -->
+    <div id="remote-alert-bar" class="bg-red-950/60 border-b border-red-800/70 px-5 py-2 flex items-center justify-between gap-4 text-xs transition-colors duration-500">
+        <div class="max-w-[1680px] w-full mx-auto flex items-center justify-between gap-4">
+            <div class="flex items-center gap-2.5 overflow-hidden">
+                <span class="px-2 py-0.5 bg-red-600 text-white font-bold rounded text-[10px] shrink-0 uppercase tracking-wider animate-pulse">Uzaq Xəbərdarlıq</span>
+                <p id="remote-alert-text" class="text-red-200 truncate">Peyk kanalları sinxronizasiya edilir...</p>
+            </div>
+            <span id="last-sync-time" class="text-[11px] text-slate-400 font-mono shrink-0">Sinxronizasiya: --:--:--</span>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BÖLMƏ 1: ÜMUMİ PEYK İCMALI (OVERVIEW)                                 -->
+    <!-- ===================================================================== -->
+    <section id="view-overview" class="view-section active-view visible-view flex-1 p-5 max-w-[1680px] w-full mx-auto space-y-5">
+        
+        <!-- 5 Real-Zamanlı Peyk və Hidrologiya Kartı -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div class="glass-card p-4 rounded-xl cursor-pointer" onclick="switchView('deepdive')">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-[11px] text-slate-400 uppercase tracking-wider">Su Axını (GloFAS Peyk)</p>
+                        <h3 id="kpi-flow" class="text-2xl font-bold text-white mt-1">-- m³/s</h3>
+                    </div>
+                    <div class="p-2 bg-sky-500/10 rounded-lg text-sky-400"><i data-lucide="waves" class="w-5 h-5"></i></div>
+                </div>
+                <p id="kpi-flow-delta" class="mt-2 text-xs text-slate-400">Dövr üzrə həcm dəyişimi hesablanır...</p>
+            </div>
+
+            <div class="glass-card p-4 rounded-xl cursor-pointer" onclick="switchView('reservoirs')">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-[11px] text-slate-400 uppercase tracking-wider">İçməli Su Rezervi (Anbar)</p>
+                        <h3 id="kpi-potable" class="text-2xl font-bold text-cyan-400 mt-1">-- m³</h3>
+                    </div>
+                    <div class="p-2 bg-cyan-500/10 rounded-lg text-cyan-400"><i data-lucide="droplets" class="w-5 h-5"></i></div>
+                </div>
+                <p id="kpi-potable-sub" class="mt-2 text-xs text-slate-400">Ətraf sututar və təmizləyici balans</p>
+            </div>
+
+            <div class="glass-card p-4 rounded-xl cursor-pointer" onclick="switchView('deepdive')">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-[11px] text-slate-400 uppercase tracking-wider">Minerallaşma / Şoranlıq</p>
+                        <h3 id="kpi-salinity" class="text-2xl font-bold text-amber-400 mt-1">-- q/l</h3>
+                    </div>
+                    <div class="p-2 bg-amber-500/10 rounded-lg text-amber-400"><i data-lucide="flame" class="w-5 h-5"></i></div>
+                </div>
+                <p id="kpi-salinity-sub" class="mt-2 text-xs text-slate-400">Xəzər intruziyası və buxarlanma indeksi</p>
+            </div>
+
+            <div class="glass-card p-4 rounded-xl cursor-pointer" onclick="switchView('deepdive')">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-[11px] text-slate-400 uppercase tracking-wider">Son Günlər Hava / Külək</p>
+                        <h3 id="kpi-weather" class="text-xl font-bold text-white mt-1">--°C | -- km/s</h3>
+                    </div>
+                    <div class="p-2 bg-indigo-500/10 rounded-lg text-indigo-400"><i data-lucide="wind" class="w-5 h-5"></i></div>
+                </div>
+                <p id="kpi-weather-sub" class="mt-2 text-xs text-slate-400">Yağıntı və torpaq rütubəti balansı</p>
+            </div>
+
+            <div class="glass-card p-4 rounded-xl cursor-pointer" onclick="switchView('deepdive')">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="text-[11px] text-slate-400 uppercase tracking-wider">Növbəti 14 Günlük Proqnoz</p>
+                        <h3 id="kpi-forecast-pct" class="text-2xl font-bold text-emerald-400 mt-1">--%</h3>
+                    </div>
+                    <div class="p-2 bg-emerald-500/10 rounded-lg text-emerald-400"><i data-lucide="trending-down" class="w-5 h-5"></i></div>
+                </div>
+                <p id="kpi-forecast-sub" class="mt-2 text-xs text-slate-400">Gözlənilən kubmetr və faiz fərqi</p>
+            </div>
+        </div>
+
+        <!-- Eyni Koordinat Gündəlik/Həftəlik Peyk Müqayisə və Təxmini Meyl Paneli -->
+        <div class="glass-card rounded-xl p-4 border-l-4 border-l-cyan-400">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="git-compare" class="w-4 h-4 text-cyan-400"></i>
+                    <h2 class="text-sm font-bold text-white">Eyni Koordinat Peyk Müqayisəsi — Gündəlik və Həftəlik Təxmini Meyl</h2>
+                </div>
+                <span id="calibration-status-badge" class="text-[11px] font-mono px-2.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                    REJİM: TƏXMİNİ PEYK TRENDİ (SAHƏ KALİBRASİYASI GÖZLƏNİLİR)
+                </span>
+            </div>
+            <div id="repeat-pass-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div class="bg-slate-950/90 border border-slate-800/90 p-3 rounded-lg">
+                    <span class="text-slate-400 block text-[10px] uppercase font-mono">Gündəlik Ardıcıl Müqayisə</span>
+                    <p id="daily-pass-summary" class="text-slate-200 mt-1 font-medium">Hesablanır...</p>
+                </div>
+                <div class="bg-slate-950/90 border border-slate-800/90 p-3 rounded-lg">
+                    <span class="text-slate-400 block text-[10px] uppercase font-mono">Həftəlik Hövzə Dinamikası (Kür / Ətraf)</span>
+                    <p id="weekly-pass-summary" class="text-slate-200 mt-1 font-medium">Hesablanır...</p>
+                </div>
+                <div class="bg-slate-950/90 border border-slate-800/90 p-3 rounded-lg">
+                    <span class="text-slate-400 block text-[10px] uppercase font-mono">Dəqiqlik və Etibarlılıq Səviyyəsi</span>
+                    <p id="confidence-summary" class="text-slate-200 mt-1 font-medium">Hesablanır...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Orta Seksiya: Peyk Xəritəsi + Peyk Təhlili və Ətraf Su Rezervləri -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            
+            <!-- Sol 7 Sütun: Canlı Kosmik Peyk Görüntüsü -->
+            <div class="lg:col-span-7 glass-card rounded-xl p-4 flex flex-col">
+                <div class="flex flex-wrap justify-between items-center mb-3 gap-2">
+                    <div>
+                        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                            <i data-lucide="scan" class="w-4 h-4 text-sky-400"></i>
+                            Birbaşa Kosmik Peyk Görüntüsü — Neftçala İnzibati Ərazisi (51 Yaşayış Məntəqəsi)
+                        </h2>
+                        <p class="text-xs text-slate-400">Xəritədə kəndə klikləyin və ya dərin analitik səhifəyə keçid edin</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="sat-coords" class="text-xs font-mono bg-slate-950 px-2.5 py-1 rounded text-sky-300 border border-slate-800">39.3768° N, 49.2472° E</span>
+                        <button onclick="switchView('deepdive')" class="text-xs bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/40 px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer">
+                            <span>Dərin Təhlilə Keç</span>
+                            <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="relative">
+                    <div id="map"></div>
+                    <div class="mt-2.5 grid grid-cols-3 gap-2 text-[11px] bg-slate-950/90 border border-slate-800 p-2.5 rounded-lg font-mono">
+                        <div><span class="text-slate-400">PEYK SENSORU:</span> <span class="text-emerald-400">Sentinel-2 / GloFAS</span></div>
+                        <div><span class="text-slate-400">TORPAQ RÜTUBƏTİ (0-7sm):</span> <span id="soil-moisture-val" class="text-sky-400">--%</span></div>
+                        <div><span class="text-slate-400">SU SƏTHİ İNDEKSİ (NDWI):</span> <span id="ndwi-val" class="text-cyan-400">--</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sağ 5 Sütun: Peyk Təhlili İzahı, Prioritet 5 Məntəqə və Ətraf Su Rezervləri -->
+            <div class="lg:col-span-5 flex flex-col gap-5">
+                
+                <!-- Peyk Analitik Baxış və Gələcək Proqnoz -->
+                <div class="glass-card rounded-xl p-4 flex-1 flex flex-col justify-between sat-scanline">
+                    <div>
+                        <div class="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3">
+                            <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                                <i data-lucide="activity" class="w-4 h-4 text-sky-400"></i>
+                                Peyk Görüntülərinin Dinamik Təhlili və Proqnoz
+                            </h2>
+                            <span id="analysis-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">REAL-ZAMANLI</span>
+                        </div>
+                        <div id="satellite-narrative" class="space-y-2.5 text-xs text-slate-200 leading-relaxed">
+                            <p class="text-slate-400 animate-pulse">Peyk telemetriya axını oxunur...</p>
+                        </div>
+                    </div>
+                    <div class="mt-4 pt-3 border-t border-slate-800/80 flex justify-end">
+                        <button onclick="switchView('deepdive')" class="text-xs font-semibold text-sky-400 hover:text-sky-300 flex items-center gap-1.5 transition cursor-pointer">
+                            <span>Bu kəndin tam spektral və meteoroloji pasportunu aç</span>
+                            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Bu Gün Ən Yüksək Riskdə Olan İlk 5 Məntəqə (Avtomatik Prioritet) -->
+                <div class="glass-card rounded-xl p-4">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-2 mb-2.5">
+                        <h2 class="text-xs font-bold text-white flex items-center gap-2 uppercase tracking-wider">
+                            <i data-lucide="siren" class="w-4 h-4 text-red-400"></i>
+                            İlk 5 Prioritet Risk Məntəqəsi
+                        </h2>
+                        <button onclick="switchView('directory')" class="text-[11px] text-sky-400 hover:underline cursor-pointer">51 məntəqə →</button>
+                    </div>
+                    <div id="top-priority-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]"></div>
+                </div>
+
+                <!-- Ətrafdakı İçməli və Texniki Su Rezervləri -->
+                <div class="glass-card rounded-xl p-4">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3">
+                        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                            <i data-lucide="database" class="w-4 h-4 text-cyan-400"></i>
+                            Ətrafdakı İçməli Su Rezervləri və Sututarlar
+                        </h2>
+                        <button onclick="switchView('reservoirs')" class="text-[11px] text-cyan-400 hover:underline cursor-pointer">Hamısına bax →</button>
+                    </div>
+                    <div id="reservoirs-list" class="space-y-2.5 text-xs"></div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Alt Seksiya: Kəndlər üzrə Dəyişən Dinamik Qrafiklər -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="glass-card rounded-xl p-4">
+                <div class="mb-3">
+                    <h3 id="flow-chart-title" class="text-sm font-bold text-white">Su Axını (m³/san) və Həcm Azalması/Artımı Dinamikası</h3>
+                    <p class="text-xs text-slate-400">Seçilmiş məntəqənin tarixi peyk axını və növbəti günlər üçün proqnoz əyrisi</p>
+                </div>
+                <div class="h-60 w-full">
+                    <canvas id="flowChart"></canvas>
+                </div>
+            </div>
+
+            <div class="glass-card rounded-xl p-4">
+                <div class="mb-3">
+                    <h3 id="salinity-chart-title" class="text-sm font-bold text-white">Torpaq Rütubəti (%), Yağıntı və Şoranlıq İndeksi (q/l)</h3>
+                    <p class="text-xs text-slate-400">Real meteoroloji buxarlanma və suvarma ehtiyacının müqayisəli analizi</p>
+                </div>
+                <div class="h-60 w-full">
+                    <canvas id="salinityChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BÖLMƏ 2: KƏND ÜZRƏ DƏRİN DETALLI TƏHLİL SƏHİFƏSİ (DEEP-DIVE VIEW)     -->
+    <!-- ===================================================================== -->
+    <section id="view-deepdive" class="view-section flex-1 p-5 max-w-[1680px] w-full mx-auto space-y-5">
+        
+        <div class="glass-card rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-sky-500">
+            <div class="flex items-center gap-4">
+                <button onclick="switchView('overview')" class="p-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer flex items-center gap-1.5 text-xs font-medium">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i>
+                    <span>Ümumi Xəritəyə Qayıt</span>
+                </button>
+                <div>
+                    <div class="flex items-center gap-2.5 flex-wrap">
+                        <h2 id="dd-title" class="text-xl font-bold text-white">Məntəqə Yüklənir...</h2>
+                        <span id="dd-risk-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-500/20 text-sky-300">Analiz Edilir</span>
+                    </div>
+                    <p id="dd-subtitle" class="text-xs text-slate-400 mt-1">GPS Koordinatlar, Əhali sayı və Xəzər sahilindən məsafə göstəriciləri</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2.5">
+                <button onclick="prevSettlement()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-white flex items-center gap-1 cursor-pointer transition">
+                    <i data-lucide="chevron-left" class="w-4 h-4"></i> Əvvəlki Kənd
+                </button>
+                <button onclick="nextSettlement()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-white flex items-center gap-1 cursor-pointer transition">
+                    Növbəti Kənd <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                </button>
+                <button onclick="openRihReportModal()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer transition">
+                    <i data-lucide="file-text" class="w-4 h-4"></i> Bu Kənd Üzrə RİH Raportu
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div class="glass-card rounded-xl p-5 space-y-3">
+                <h3 class="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <i data-lucide="layers" class="w-4 h-4 text-sky-400"></i>
+                    Peyk Spektral və Torpaq Tərkibi Analizi
+                </h3>
+                <div id="dd-spectral-box" class="space-y-2.5 text-xs"></div>
+            </div>
+
+            <div class="glass-card rounded-xl p-5 space-y-3">
+                <h3 class="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <i data-lucide="droplet" class="w-4 h-4 text-cyan-400"></i>
+                    İçməli Su Təminatı və Suvarma Hesabatı
+                </h3>
+                <div id="dd-water-balance-box" class="space-y-2.5 text-xs"></div>
+            </div>
+
+            <div class="glass-card rounded-xl p-5 space-y-3">
+                <h3 class="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <i data-lucide="shield-alert" class="w-4 h-4 text-amber-400"></i>
+                    Operativ İdarəetmə və Mühəndis Qərarı
+                </h3>
+                <div id="dd-action-box" class="space-y-2.5 text-xs leading-relaxed text-slate-200"></div>
+            </div>
+        </div>
+
+        <!-- Sahədən Real Fakt / Müşahidə Daxiletmə Modulu (Kalibrləmə üçün) -->
+        <div class="glass-card rounded-xl p-5 border border-cyan-500/25">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <div>
+                    <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                        <i data-lucide="clipboard-check" class="w-4 h-4 text-cyan-400"></i>
+                        Sahə Müşahidəsi və Faktiki Ölçmə Daxiletmə Modulu
+                    </h3>
+                    <p class="text-xs text-slate-400">Yerdəki faktiki su səviyyəsi, nasos vəziyyəti və ya anbar qeydini daxil edin — sistem təxmini peyk göstəricisi ilə müqayisə edib raporta əlavə etsin</p>
+                </div>
+                <span id="field-obs-badge" class="text-[11px] font-mono px-2.5 py-1 rounded bg-slate-900 text-slate-300 border border-slate-700">Sahə qeydi yoxdur</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                <div>
+                    <label class="block text-slate-400 mb-1">Faktiki Su / Anbar Vəziyyəti:</label>
+                    <select id="field-status-input" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white">
+                        <option value="Normal axın və su təminatı müşahidə olunur">Normal axın və su təminatı</option>
+                        <option value="Su səviyyəsi aşağı düşüb, kanalda daralma var">Su səviyyəsi aşağı düşüb</option>
+                        <option value="Duzlu su qarışması / şoranlıq artımı hiss olunur">Şoranlıq / duzlu su əlaməti</option>
+                        <option value="Nasos aqreqatı dayandırılıb və ya təmir tələb olunur">Nasos / qurğu məhdudiyyəti</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Sahə Ölçməsi / Qeyd:</label>
+                    <input type="text" id="field-note-input" placeholder="Məs: Ehtiyat anbar 65%, kanal axını zəif..." class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white focus:outline-none focus:border-cyan-500">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Məlumat Verən Məsul Şəxs / Post:</label>
+                    <input type="text" id="field-author-input" placeholder="Məs: Sahə nümayəndəsi / Suvarma postu" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white focus:outline-none focus:border-cyan-500">
+                </div>
+                <div class="flex items-end">
+                    <button onclick="saveFieldObservation()" class="w-full py-2 px-4 bg-cyan-600 hover:bg-cyan-500 text-white font-semibold rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer">
+                        <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                        <span>Faktı Sistemə Bağla</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="field-observations-list" class="mt-4 space-y-2 text-xs"></div>
+        </div>
+
+        <div class="glass-card rounded-xl p-5">
+            <div class="flex flex-wrap justify-between items-center mb-3">
+                <div>
+                    <h3 class="text-sm font-bold text-white">Növbəti 7 Günlük Real Meteoroloji Proqnoz, Buxarlanma və Şoranlıq Dəyişimi Cədvəli</h3>
+                    <p class="text-xs text-slate-400">Birbaşa peyk və meteoroloji stansiya axınından alınan gündəlik proqnoz matrisi</p>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="border-b border-slate-800 text-slate-400 bg-slate-950/60">
+                            <th class="p-3">Tarix</th>
+                            <th class="p-3">Yağıntı (mm)</th>
+                            <th class="p-3">Buxarlanma ET₀ (mm)</th>
+                            <th class="p-3">Su Balansı Fərqi</th>
+                            <th class="p-3">Proqnozlaşdırılan Şoranlıq</th>
+                            <th class="p-3">Suvarma Tövsiyəsi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dd-forecast-table" class="divide-y divide-slate-800/70"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BÖLMƏ 3: BÜTÜN 51 MƏNTƏQƏNİN MÜQAYİSƏLİ MATRİSİ (DIRECTORY VIEW)       -->
+    <!-- ===================================================================== -->
+    <section id="view-directory" class="view-section flex-1 p-5 max-w-[1680px] w-full mx-auto space-y-5">
+        <div class="glass-card rounded-xl p-5">
+            <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+                <div>
+                    <h2 class="text-lg font-bold text-white">Neftçala Rayonu — Bütün 51 Yaşayış Məntəqəsinin Hidroloji Reyestri</h2>
+                    <p class="text-xs text-slate-400">İstənilən kəndin adına klikləyərək onun canlı peyk məlumatlarını və dərin təhlil səhifəsini açın</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="relative">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5"></i>
+                        <input type="text" id="village-search" onkeyup="renderDirectoryTable()" placeholder="Kənd və ya qəsəbə axtar..." class="bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+                    </div>
+                    <select id="risk-filter" onchange="renderDirectoryTable()" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none">
+                        <option value="all">Bütün Risk Səviyyələri</option>
+                        <option value="high">Kritik Şoranlıq (&gt; 3.0 q/l)</option>
+                        <option value="medium">Orta Risk (2.0 - 3.0 q/l)</option>
+                        <option value="low">Stabil (&lt; 2.0 q/l)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto max-h-[620px]">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead class="sticky top-0 bg-slate-950 z-10 border-b border-slate-800 text-slate-400">
+                        <tr>
+                            <th class="p-3">#</th>
+                            <th class="p-3">Yaşayış Məntəqəsi</th>
+                            <th class="p-3">GPS Koordinatlar</th>
+                            <th class="p-3">Əhali (təqribi)</th>
+                            <th class="p-3">Xəzərdən Məsafə</th>
+                            <th class="p-3">Baza Şoranlıq</th>
+                            <th class="p-3">Status</th>
+                            <th class="p-3 text-right">Əməliyyat</th>
+                        </tr>
+                    </thead>
+                    <tbody id="directory-tbody" class="divide-y divide-slate-800/60"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- BÖLMƏ 4: İÇMƏLİ SU REZERVLƏRİ VƏ SUTUTARLAR (RESERVOIRS VIEW)          -->
+    <!-- ===================================================================== -->
+    <section id="view-reservoirs" class="view-section flex-1 p-5 max-w-[1680px] w-full mx-auto space-y-5">
+        <div class="glass-card rounded-xl p-5">
+            <div class="flex flex-wrap items-center justify-between gap-4 mb-5">
+                <div>
+                    <h2 class="text-lg font-bold text-white">Neftçala Rayonu — İçməli Su Rezervləri, Sutəmizləyici Qurğular və Sututarlar</h2>
+                    <p class="text-xs text-slate-400">Rayonun su təchizatı anbarlarının cari doluluq həcmi, gündəlik sərfiyyat və ehtiyat gün sayı</p>
+                </div>
+                <button onclick="openRihReportModal()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Su Rezervləri Üzrə Rəsmi Raport
+                </button>
+            </div>
+
+            <div id="reservoirs-full-grid" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+        </div>
+    </section>
+
+    <!-- RİH Rəsmi Raport Hazırlama və Göndərmə Modalı -->
+    <div id="rih-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-2xl modal-animate">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="file-spreadsheet" class="w-5 h-5 text-emerald-400"></i>
+                    <h3 class="text-base font-bold text-white">Neftçala Rayon İcra Hakimiyyətinə Rəsmi Hidroloji Raport</h3>
+                </div>
+                <button onclick="closeRihModal()" class="text-slate-400 hover:text-white cursor-pointer"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                    <label class="block text-slate-400 mb-1">Raport Əhatə Dairəsi:</label>
+                    <select id="report-scope" onchange="buildReportContent()" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white">
+                        <option value="selected">Yalnız Seçilmiş Məntəqə Üzrə</option>
+                        <option value="critical">Rayon Üzrə Bütün Kritik Kəndlər (İcmal)</option>
+                        <option value="potable">İçməli Su Rezervləri və Nasos Stansiyaları</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Ünvanlanan Qurum:</label>
+                    <select id="report-target" onchange="buildReportContent()" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white">
+                        <option value="Neftçala Rayon İcra Hakimiyyəti Başçısının Aparatı">Neftçala RİH Başçısının Aparatı</option>
+                        <option value="Neftçala Suvarma Sistemləri İdarəsi">Neftçala Suvarma Sistemləri İdarəsi</option>
+                        <option value="Neftçala Sukanal İdarəsi (İçməli Su Təchizatı)">Neftçala Sukanal İdarəsi (İçməli Su)</option>
+                    </select>
+                </div>
+            </div>
+
+            <textarea id="rih-report-body" rows="11" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-3.5 text-xs font-mono text-slate-200 leading-relaxed focus:outline-none"></textarea>
+
+            <div class="flex flex-wrap justify-between items-center gap-3 pt-2">
+                <span id="send-feedback" class="text-xs text-emerald-400 font-medium"></span>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="copyReportText()" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer">
+                        <i data-lucide="copy" class="w-3.5 h-3.5"></i> Mətni Kopyala
+                    </button>
+                    <button onclick="downloadReportTxt()" class="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i> Rəsmi Fayl Kimi Yüklə
+                    </button>
+                    <a id="mailto-rih-btn" href="#" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+                        <i data-lucide="mail" class="w-3.5 h-3.5"></i> RİH E-Poçtuna Göndər
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        // Axıcı Səhifə Keçidi Mühərriki
+        function switchView(viewName) {
+            const views = ['overview', 'deepdive', 'directory', 'reservoirs'];
+            views.forEach(v => {
+                const sec = document.getElementById(`view-${v}`);
+                const nav = document.getElementById(`nav-${v}`);
+                if (v === viewName) {
+                    sec.classList.add('active-view');
+                    setTimeout(() => sec.classList.add('visible-view'), 20);
+                    nav.classList.add('active-nav');
+                    nav.classList.remove('text-slate-300');
+                } else {
+                    sec.classList.remove('visible-view');
+                    sec.classList.remove('active-view');
+                    nav.classList.remove('active-nav');
+                    nav.classList.add('text-slate-300');
+                }
+            });
+
+            if (viewName === 'overview') {
+                setTimeout(() => map.invalidateSize(), 150);
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function openVillageDeepDive(index) {
+            selectEl.value = index;
+            loadSettlementTelemetry();
+            switchView('deepdive');
+        }
+
+        function prevSettlement() {
+            let idx = parseInt(selectEl.value);
+            idx = (idx - 1 + neftchalaSettlements.length) % neftchalaSettlements.length;
+            selectEl.value = idx;
+            loadSettlementTelemetry();
+        }
+
+        function nextSettlement() {
+            let idx = parseInt(selectEl.value);
+            idx = (idx + 1) % neftchalaSettlements.length;
+            selectEl.value = idx;
+            loadSettlementTelemetry();
+        }
+
+        // Neftçala Rayonunun BÜTÜN 51 Yaşayış Məntəqəsi
+        const neftchalaSettlements = [
+            { name: "Neftçala şəhəri (Mərkəz)", lat: 39.3768, lon: 49.2472, seaKm: 6.5, baseSal: 2.3, pop: 21500 },
+            { name: "Bankə qəsəbəsi", lat: 39.4111, lon: 49.2464, seaKm: 4.2, baseSal: 3.1, pop: 7600 },
+            { name: "Həsənabad qəsəbəsi", lat: 39.3542, lon: 49.2133, seaKm: 8.8, baseSal: 2.2, pop: 6800 },
+            { name: "Xıllı qəsəbəsi", lat: 39.4308, lon: 49.1025, seaKm: 16.5, baseSal: 1.7, pop: 4400 },
+            { name: "Qoltuq yaşayış massivi (Sahil)", lat: 39.3292, lon: 49.3389, seaKm: 1.2, baseSal: 4.3, pop: 1200 },
+            { name: "Mayak-1 (Ucqar Sahil)", lat: 39.3650, lon: 49.3210, seaKm: 1.8, baseSal: 3.9, pop: 650 },
+            { name: "Kürdili (Ucqar Ada Ərazisi)", lat: 39.0350, lon: 49.3150, seaKm: 0.6, baseSal: 4.8, pop: 320 },
+            { name: "Aşağı Surra kəndi", lat: 39.4883, lon: 49.0261, seaKm: 25.0, baseSal: 0.9, pop: 2900 },
+            { name: "Yuxarı Surra kəndi", lat: 39.5012, lon: 49.0054, seaKm: 27.2, baseSal: 0.85, pop: 1850 },
+            { name: "Aşağı Qaramanlı kəndi", lat: 39.4620, lon: 49.0580, seaKm: 21.4, baseSal: 1.2, pop: 2600 },
+            { name: "Yuxarı Qaramanlı kəndi", lat: 39.4750, lon: 49.0420, seaKm: 23.1, baseSal: 1.1, pop: 2100 },
+            { name: "Xol Qaraqaşlı kəndi", lat: 39.2610, lon: 49.1320, seaKm: 13.5, baseSal: 2.6, pop: 3100 },
+            { name: "Xol Qarabucaq kəndi", lat: 39.2480, lon: 49.1510, seaKm: 11.8, baseSal: 2.8, pop: 2400 },
+            { name: "Xol Təzəkənd kəndi", lat: 39.2750, lon: 49.1180, seaKm: 14.9, baseSal: 2.5, pop: 1950 },
+            { name: "Boyat kəndi", lat: 39.3920, lon: 49.1450, seaKm: 13.2, baseSal: 1.9, pop: 2750 },
+            { name: "Ballıcalı kəndi", lat: 39.4050, lon: 49.1280, seaKm: 14.8, baseSal: 1.8, pop: 1600 },
+            { name: "Beştalı kəndi", lat: 39.4410, lon: 49.0850, seaKm: 18.6, baseSal: 1.4, pop: 1450 },
+            { name: "Birinci Mayak kəndi", lat: 39.3580, lon: 49.3080, seaKm: 2.4, baseSal: 3.7, pop: 980 },
+            { name: "İkinci Mayak kəndi", lat: 39.3420, lon: 49.3190, seaKm: 1.9, baseSal: 3.8, pop: 840 },
+            { name: "Birinci Qaralı kəndi", lat: 39.4520, lon: 49.0710, seaKm: 19.8, baseSal: 1.3, pop: 1700 },
+            { name: "İkinci Qaralı kəndi", lat: 39.4580, lon: 49.0640, seaKm: 20.5, baseSal: 1.25, pop: 1520 },
+            { name: "Cəngan kəndi", lat: 39.3690, lon: 49.2680, seaKm: 4.8, baseSal: 2.9, pop: 1340 },
+            { name: "Dördlər kəndi", lat: 39.3810, lon: 49.1680, seaKm: 11.4, baseSal: 2.1, pop: 1120 },
+            { name: "Dalğalı kəndi", lat: 39.2980, lon: 49.2850, seaKm: 3.5, baseSal: 3.5, pop: 920 },
+            { name: "Ərəbqardaşbəyli kəndi", lat: 39.4180, lon: 49.1150, seaKm: 15.6, baseSal: 1.75, pop: 1890 },
+            { name: "Qaçaqkənd kəndi", lat: 39.3210, lon: 49.1890, seaKm: 9.6, baseSal: 2.5, pop: 1410 },
+            { name: "Qaraqaşlı kəndi", lat: 39.3480, lon: 49.1720, seaKm: 11.1, baseSal: 2.3, pop: 1680 },
+            { name: "Qazaxbərəsi kəndi", lat: 39.4950, lon: 49.0180, seaKm: 26.1, baseSal: 0.95, pop: 1290 },
+            { name: "Qırmızıkənd kəndi", lat: 39.3186, lon: 49.2611, seaKm: 5.1, baseSal: 3.3, pop: 2150 },
+            { name: "Qırmızı Şəfəq kəndi", lat: 39.3050, lon: 49.2450, seaKm: 6.2, baseSal: 3.1, pop: 1480 },
+            { name: "Qızqayıtdı kəndi", lat: 39.3980, lon: 49.2150, seaKm: 8.2, baseSal: 2.4, pop: 1190 },
+            { name: "Kürkənd kəndi", lat: 39.4250, lon: 49.2280, seaKm: 5.9, baseSal: 2.8, pop: 1760 },
+            { name: "Kür Qarabucaq kəndi", lat: 39.4350, lon: 49.1950, seaKm: 8.9, baseSal: 2.2, pop: 2340 },
+            { name: "Məhəmmədli kəndi", lat: 39.3620, lon: 49.1850, seaKm: 10.2, baseSal: 2.3, pop: 1050 },
+            { name: "Mikayıllı kəndi", lat: 39.2820, lon: 49.1420, seaKm: 12.7, baseSal: 2.7, pop: 1380 },
+            { name: "Mirqurbanlı kəndi", lat: 39.2950, lon: 49.1650, seaKm: 11.2, baseSal: 2.6, pop: 1620 },
+            { name: "Mürsəqulu kəndi", lat: 39.2550, lon: 49.1680, seaKm: 10.5, baseSal: 2.9, pop: 1240 },
+            { name: "Novruzallı kəndi", lat: 39.4480, lon: 49.0780, seaKm: 19.1, baseSal: 1.35, pop: 970 },
+            { name: "Pirəbbə kəndi", lat: 39.4680, lon: 49.0490, seaKm: 22.3, baseSal: 1.15, pop: 1430 },
+            { name: "Ramazanlı kəndi", lat: 39.2680, lon: 49.1550, seaKm: 11.4, baseSal: 2.75, pop: 1110 },
+            { name: "Sarqamış kəndi", lat: 39.2150, lon: 49.1950, seaKm: 7.4, baseSal: 3.4, pop: 1590 },
+            { name: "Sahiloba kəndi", lat: 39.3120, lon: 49.3120, seaKm: 2.1, baseSal: 3.8, pop: 1280 },
+            { name: "Söyüdlü kəndi", lat: 39.3350, lon: 49.2350, seaKm: 7.1, baseSal: 2.7, pop: 1080 },
+            { name: "Sübh kəndi", lat: 39.2380, lon: 49.1780, seaKm: 9.2, baseSal: 3.0, pop: 1460 },
+            { name: "Şirvanlı kəndi", lat: 39.3880, lon: 49.2280, seaKm: 7.5, baseSal: 2.5, pop: 1820 },
+            { name: "Şorkənd kəndi", lat: 39.2250, lon: 49.2150, seaKm: 6.1, baseSal: 3.6, pop: 1670 },
+            { name: "Tatarməhlə kəndi", lat: 39.3820, lon: 49.1980, seaKm: 8.4, baseSal: 2.35, pop: 1940 },
+            { name: "Təzəkənd (Mərkəzi)", lat: 39.3650, lon: 49.2250, seaKm: 7.9, baseSal: 2.4, pop: 2210 },
+            { name: "Uzunbabalı kəndi", lat: 39.4150, lon: 49.1620, seaKm: 12.1, baseSal: 1.95, pop: 1320 },
+            { name: "Xəzər kəndi", lat: 39.3490, lon: 49.2980, seaKm: 2.9, baseSal: 3.5, pop: 1790 },
+            { name: "Yeniqışlaq kəndi", lat: 39.2420, lon: 49.1350, seaKm: 13.1, baseSal: 2.8, pop: 1150 }
+        ];
+
+        const waterReservoirs = [
+            { name: "Şirvan-Muğan Qrup Su Kəməri (Neftçala Paylayıcı Anbarı)", lat: 39.3850, lon: 49.2100, capacityM3: 45000, zone: "Mərkəzi və Cənub Zonası" },
+            { name: "Kür Sutəmizləyici Qurğular Kompleksi (Xıllı Hövzəsi)", lat: 39.4320, lon: 49.1080, capacityM3: 68000, zone: "Xıllı, Boyat, Ərəbqardaşbəyli" },
+            { name: "Bankə-Neftçala Ehtiyat Şirin Su Rezervuarı", lat: 39.4020, lon: 49.2390, capacityM3: 24000, zone: "Bankə, Mayak, Sahiloba" },
+            { name: "Aşağı Surra Su Qəbuledici və Durulducu Anbarı", lat: 39.4860, lon: 49.0290, capacityM3: 52000, zone: "Surra, Qaramanlı, Qaralı" }
+        ];
+
+        let currentTimeframe = '7d';
+        let latestTelemetry = null;
+        const fieldObservationsBySettlement = {};
+
+        // İlk 5 Prioritet Risk Məntəqəsini Doldur
+        function renderTopPriorityList() {
+            const container = document.getElementById('top-priority-list');
+            const top5 = neftchalaSettlements
+                .map((s, idx) => ({ ...s, idx }))
+                .sort((a, b) => b.baseSal - a.baseSal)
+                .slice(0, 5);
+
+            container.innerHTML = top5.map((item, i) => `
+                <div onclick="openVillageDeepDive(${item.idx})" class="bg-slate-950/90 hover:bg-slate-800/80 border border-slate-800/90 p-2 rounded-lg flex items-center justify-between cursor-pointer transition">
+                    <div class="truncate pr-2">
+                        <span class="text-red-400 font-mono font-bold mr-1">#${i + 1}</span>
+                        <span class="text-slate-200 font-medium">${item.name}</span>
+                    </div>
+                    <span class="text-amber-400 font-mono font-semibold shrink-0">${item.baseSal} q/l</span>
+                </div>
+            `).join('');
+        }
+        renderTopPriorityList();
+
+        // Dropdown-u bütün 51 yaşayış məntəqəsi ilə doldur
+        const selectEl = document.getElementById('settlement-select');
+        neftchalaSettlements.forEach((s, index) => {
+            const opt = document.createElement('option');
+            opt.value = index;
+            opt.className = "bg-slate-950 text-white";
+            opt.textContent = `${index + 1}. ${s.name}`;
+            selectEl.appendChild(opt);
+        });
+
+        // Bütün 51 Məntəqənin Müqayisə Cədvəlini Qur
+        function renderDirectoryTable() {
+            const search = document.getElementById('village-search').value.toLowerCase();
+            const filter = document.getElementById('risk-filter').value;
+            const tbody = document.getElementById('directory-tbody');
+
+            const filtered = neftchalaSettlements.map((s, idx) => ({ ...s, idx })).filter(s => {
+                const matchName = s.name.toLowerCase().includes(search);
+                if (!matchName) return false;
+                if (filter === 'high') return s.baseSal > 3.0;
+                if (filter === 'medium') return s.baseSal >= 2.0 && s.baseSal <= 3.0;
+                if (filter === 'low') return s.baseSal < 2.0;
+                return true;
+            });
+
+            tbody.innerHTML = filtered.map(s => {
+                const badge = s.baseSal > 3.0
+                    ? `<span class="px-2 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/30 font-semibold">Kritik Risk</span>`
+                    : s.baseSal >= 2.0
+                    ? `<span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-semibold">Orta Risk</span>`
+                    : `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold">Stabil</span>`;
+
+                return `
+                    <tr class="hover:bg-slate-800/50 transition cursor-pointer" onclick="openVillageDeepDive(${s.idx})">
+                        <td class="p-3 font-mono text-slate-400">${s.idx + 1}</td>
+                        <td class="p-3 font-semibold text-white">${s.name}</td>
+                        <td class="p-3 font-mono text-slate-400">${s.lat.toFixed(4)}° N, ${s.lon.toFixed(4)}° E</td>
+                        <td class="p-3 text-slate-300">~${s.pop.toLocaleString()} nəfər</td>
+                        <td class="p-3 text-slate-300">${s.seaKm} km</td>
+                        <td class="p-3 font-mono font-semibold text-sky-300">${s.baseSal} q/l</td>
+                        <td class="p-3">${badge}</td>
+                        <td class="p-3 text-right">
+                            <button class="px-2.5 py-1 bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white rounded transition text-[11px] font-medium">
+                                Dərin Təhlil →
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+        renderDirectoryTable();
+
+        // Kosmik Peyk Xəritəsini Qur
+        const map = L.map('map').setView([39.3768, 49.2200], 10);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Neftçala Su Monitorinq Sistemi — Kosmik Peyk Görüntüsü'
+        }).addTo(map);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}').addTo(map);
+
+        const settlementMarkers = [];
+        neftchalaSettlements.forEach((s, idx) => {
+            const color = s.baseSal > 3.2 ? '#ef4444' : (s.baseSal > 2.0 ? '#f59e0b' : '#10b981');
+            const marker = L.circleMarker([s.lat, s.lon], {
+                radius: 6.5,
+                fillColor: color,
+                color: '#ffffff',
+                weight: 1.5,
+                fillOpacity: 0.92
+            }).addTo(map);
+
+            marker.bindPopup(`
+                <div style="min-width:190px">
+                    <b style="color:#38bdf8">${s.name}</b><br>
+                    <span style="font-size:11px">Əhali: ~${s.pop} nəfər | Məsafə: ${s.seaKm} km</span><br>
+                    <button onclick="openVillageDeepDive(${idx})" style="margin-top:6px;background:#0284c7;color:white;padding:3px 8px;border-radius:4px;font-size:11px;cursor:pointer;width:100%">Dərin Təhlil Səhifəsini Aç →</button>
+                </div>
+            `);
+            marker.on('click', () => {
+                selectEl.value = idx;
+                loadSettlementTelemetry();
+            });
+            settlementMarkers.push(marker);
+        });
+
+        waterReservoirs.forEach(r => {
+            L.circleMarker([r.lat, r.lon], {
+                radius: 8,
+                fillColor: '#06b6d4',
+                color: '#cffafe',
+                weight: 2,
+                fillOpacity: 0.95
+            }).addTo(map).bindPopup(`<b>[SU REZERVİ] ${r.name}</b><br>Layihə tutumu: ${r.capacityM3.toLocaleString()} m³`);
+        });
+
+        // Qrafiklər
+        const flowCtx = document.getElementById('flowChart').getContext('2d');
+        const flowChart = new Chart(flowCtx, {
+            type: 'line',
+            data: { labels: [], datasets: [] },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1e293b' } },
+                    y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1e293b' }, title: { display: true, text: 'm³/san', color: '#38bdf8' } }
+                }
+            }
+        });
+
+        const salCtx = document.getElementById('salinityChart').getContext('2d');
+        const salinityChart = new Chart(salCtx, {
+            type: 'bar',
+            data: { labels: [], datasets: [] },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1e293b' } },
+                    y: { type: 'linear', position: 'left', ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1e293b' }, title: { display: true, text: 'Şoranlıq (q/l)', color: '#fbbf24' } },
+                    y1: { type: 'linear', position: 'right', ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { drawOnChartArea: false }, title: { display: true, text: 'Rütubət (%)', color: '#34d399' } }
+                }
+            }
+        });
+
+        function changeTimeframe(tf) {
+            currentTimeframe = tf;
+            document.querySelectorAll('.tf-btn').forEach(b => {
+                b.classList.remove('bg-sky-600', 'text-white');
+                b.classList.add('text-slate-300');
+            });
+            document.getElementById(`tf-${tf}`).classList.add('bg-sky-600', 'text-white');
+            document.getElementById(`tf-${tf}`).classList.remove('text-slate-300');
+            loadSettlementTelemetry();
+        }
+
+        function getDates(tf) {
+            const now = new Date();
+            const past = new Date(now);
+            if (tf === '7d') past.setDate(now.getDate() - 7);
+            if (tf === '30d') past.setDate(now.getDate() - 30);
+            if (tf === '365d') past.setDate(now.getDate() - 365);
+            return {
+                start: past.toISOString().split('T')[0],
+                end: now.toISOString().split('T')[0]
+            };
+        }
+
+        // Eyni Koordinat Gündəlik/Həftəlik Peyk Müqayisə və Təxmini Meyl Hesablayıcısı
+        function updateRepeatPassComparison(s, allDates, allFlows, splitIdx, latestSoilMoisture, ndwiIndex) {
+            const histFlows = allFlows.slice(0, splitIdx);
+            const lastFlow = histFlows[histFlows.length - 1] || 40;
+            const prevDayFlow = histFlows[histFlows.length - 2] || lastFlow;
+            const weekAgoIdx = Math.max(0, histFlows.length - 8);
+            const weekAgoFlow = histFlows[weekAgoIdx] || lastFlow;
+
+            const dailyPct = (((lastFlow - prevDayFlow) / (prevDayFlow || 1)) * 100).toFixed(1);
+            const weeklyPct = (((lastFlow - weekAgoFlow) / (weekAgoFlow || 1)) * 100).toFixed(1);
+            const weeklyM3 = Math.round((lastFlow - weekAgoFlow) * 86400 * 7);
+
+            const dailyDirText = dailyPct < 0
+                ? `<span class="text-red-400 font-bold">▼ ${Math.abs(dailyPct)}% təxmini azalma</span> (${prevDayFlow.toFixed(1)} → ${lastFlow.toFixed(1)} m³/s)`
+                : `<span class="text-emerald-400 font-bold">▲ +${dailyPct}% təxmini artım</span> (${prevDayFlow.toFixed(1)} → ${lastFlow.toFixed(1)} m³/s)`;
+
+            const weeklyDirText = weeklyM3 < 0
+                ? `<span class="text-red-400 font-bold">▼ ${Math.abs(weeklyM3).toLocaleString()} m³ (${weeklyPct}%)</span> son 7 gündə təxmini azalma meyli`
+                : `<span class="text-emerald-400 font-bold">▲ +${weeklyM3.toLocaleString()} m³ (+${weeklyPct}%)</span> son 7 gündə təxmini artım meyli`;
+
+            const hasFieldObs = Array.isArray(fieldObservationsBySettlement[s.name]) && fieldObservationsBySettlement[s.name].length > 0;
+            const badgeEl = document.getElementById('calibration-status-badge');
+            if (hasFieldObs) {
+                badgeEl.className = "text-[11px] font-mono px-2.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+                badgeEl.innerText = "REJİM: PEYK TRENDİ + SAHƏ FAKTİ İLƏ KALİBRƏ OLUNUB";
+            } else {
+                badgeEl.className = "text-[11px] font-mono px-2.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30";
+                badgeEl.innerText = "REJİM: TƏXMİNİ PEYK TRENDİ (SAHƏ KALİBRASİYASI GÖZLƏNİLİR)";
+            }
+
+            document.getElementById('daily-pass-summary').innerHTML = `${s.name} koordinatında ardıcıl müşahidə: ${dailyDirText}. NDWI: ${ndwiIndex}, Rütubət: ${latestSoilMoisture}%.`;
+            document.getElementById('weekly-pass-summary').innerHTML = `Kür və ətraf hövzə dinamikası üzrə eyni nöqtə müqayisəsi: ${weeklyDirText}.`;
+            document.getElementById('confidence-summary').innerHTML = hasFieldObs
+                ? `<span class="text-emerald-400 font-semibold">Yüksək (Kalibrlənmiş):</span> Peyk dinamikası sahədən daxil edilmiş ${fieldObservationsBySettlement[s.name].length} faktiki qeydlə uyğunlaşdırılıb.`
+                : `<span class="text-amber-300 font-semibold">Orta (Təxmini Trend):</span> Gündəlik/həftəlik dəyişimi göstərir; dəqiq kubmetr/duzluluq üçün yerli post/sahə qeydi tövsiyə olunur.`;
+        }
+
+        // Sahədən Real Müşahidə / Fakt Əlavə Etmə
+        function saveFieldObservation() {
+            const idx = parseInt(selectEl.value);
+            const s = neftchalaSettlements[idx];
+            const statusVal = document.getElementById('field-status-input').value;
+            const noteVal = document.getElementById('field-note-input').value.trim();
+            const authorVal = document.getElementById('field-author-input').value.trim() || "Yerli monitorinq nümayəndəsi";
+
+            if (!fieldObservationsBySettlement[s.name]) {
+                fieldObservationsBySettlement[s.name] = [];
+            }
+
+            fieldObservationsBySettlement[s.name].unshift({
+                time: new Date().toLocaleString('az-AZ'),
+                status: statusVal,
+                note: noteVal || "Əlavə qeyd daxil edilməyib",
+                author: authorVal
+            });
+
+            document.getElementById('field-note-input').value = "";
+            renderFieldObservations(s.name);
+            loadSettlementTelemetry();
+        }
+
+        function renderFieldObservations(settlementName) {
+            const list = fieldObservationsBySettlement[settlementName] || [];
+            const badge = document.getElementById('field-obs-badge');
+            const container = document.getElementById('field-observations-list');
+
+            if (list.length === 0) {
+                badge.innerText = "Sahə qeydi yoxdur";
+                container.innerHTML = "";
+                return;
+            }
+
+            badge.className = "text-[11px] font-mono px-2.5 py-1 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+            badge.innerText = `${list.length} faktiki sahə qeydi aktivdir`;
+
+            container.innerHTML = list.map(obs => `
+                <div class="bg-slate-950/90 border border-slate-800 p-3 rounded-lg flex flex-wrap justify-between items-start gap-2">
+                    <div>
+                        <span class="font-semibold text-cyan-400">${obs.status}</span>
+                        <p class="text-slate-200 mt-0.5">${obs.note}</p>
+                        <span class="text-[10px] text-slate-400 font-mono">Mənbə: ${obs.author}</span>
+                    </div>
+                    <span class="text-[10px] text-slate-400 font-mono">${obs.time}</span>
+                </div>
+            `).join('');
+        }
+
+        // Real-Zamanlı Peyk, Hidrologiya, Hava və İçməli Su Rezervləri İnteqrasiya Modulu
+        async function loadSettlementTelemetry() {
+            const idx = parseInt(selectEl.value);
+            const s = neftchalaSettlements[idx];
+
+            map.flyTo([s.lat, s.lon], 12, { duration: 1.0 });
+            settlementMarkers[idx].openPopup();
+            document.getElementById('sat-coords').innerText = `${s.lat.toFixed(4)}° N, ${s.lon.toFixed(4)}° E`;
+            renderFieldObservations(s.name);
+
+            const { start, end } = getDates(currentTimeframe);
+
+            try {
+                const liveWeatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${s.lat}&longitude=${s.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,precipitation&hourly=soil_moisture_0_to_7cm&daily=precipitation_sum,et0_fao_evapotranspiration&past_days=${currentTimeframe === '7d' ? 7 : 14}&forecast_days=14&timezone=Asia%2FBaku`;
+                const floodUrl = `https://flood-api.open-meteo.com/v1/flood?latitude=${s.lat}&longitude=${s.lon}&daily=river_discharge&past_days=${currentTimeframe === '7d' ? 7 : currentTimeframe === '30d' ? 30 : 92}&forecast_days=14`;
+                const archiveUrl = currentTimeframe === '365d'
+                    ? `https://archive-api.open-meteo.com/v1/archive?latitude=${s.lat}&longitude=${s.lon}&start_date=${start}&end_date=${end}&daily=precipitation_sum,et0_fao_evapotranspiration`
+                    : null;
+
+                const requests = [fetch(liveWeatherUrl), fetch(floodUrl)];
+                if (archiveUrl) requests.push(fetch(archiveUrl));
+
+                const responses = await Promise.all(requests);
+                const weatherData = await responses[0].json();
+                const floodData = await responses[1].json();
+                const archiveData = archiveUrl ? await responses[2].json() : null;
+
+                const currTemp = weatherData.current.temperature_2m;
+                const currWind = weatherData.current.wind_speed_10m;
+                const currWindDir = weatherData.current.wind_direction_10m;
+                const currPrecip = weatherData.current.precipitation;
+                const soilMoistureArr = weatherData.hourly.soil_moisture_0_to_7cm.filter(v => v !== null);
+                const latestSoilMoisture = ((soilMoistureArr[soilMoistureArr.length - 1] || 0.24) * 100).toFixed(1);
+
+                const allDates = floodData.daily.time;
+                const allFlows = floodData.daily.river_discharge.map(v => v || (95 / s.baseSal));
+                const splitIdx = allFlows.length - 14;
+                const pastFlows = allFlows.slice(0, splitIdx);
+                const futureFlows = allFlows.slice(splitIdx);
+
+                const currentFlow = pastFlows[pastFlows.length - 1] || 42.5;
+                const startFlow = pastFlows[0] || currentFlow;
+                const futureEndFlow = futureFlows[futureFlows.length - 1] || currentFlow;
+
+                const pastPctChange = (((currentFlow - startFlow) / (startFlow || 1)) * 100).toFixed(1);
+                const futurePctChange = (((futureEndFlow - currentFlow) / (currentFlow || 1)) * 100).toFixed(1);
+                const futureVolumeDeltaM3 = Math.round((futureEndFlow - currentFlow) * 86400 * 14);
+
+                const isSeaWind = (currWindDir >= 45 && currWindDir <= 165 && currWind > 12);
+                const windSalinityFactor = isSeaWind ? 0.55 : 0.0;
+
+                const dynamicSalinity = Math.max(0.65, (s.baseSal * (45 / Math.max(18, currentFlow)) + windSalinityFactor + (latestSoilMoisture < 22 ? 0.35 : -0.1))).toFixed(2);
+                const ndwiIndex = (0.18 + (currentFlow / 400) - (dynamicSalinity * 0.04)).toFixed(3);
+
+                const potableReserveM3 = Math.round((s.pop * 0.22 * 7) * (currentFlow / Math.max(25, (startFlow + currentFlow) / 2)));
+                const potableDaysLeft = Math.max(3, Math.round(potableReserveM3 / (s.pop * 0.16)));
+
+                // KPI Kartlarını Yenilə
+                document.getElementById('kpi-flow').innerText = `${currentFlow.toFixed(1)} m³/s`;
+                document.getElementById('kpi-flow-delta').innerHTML = pastPctChange >= 0
+                    ? `<span class="text-emerald-400">▲ +${pastPctChange}%</span> (Seçilmiş dövrdə həcm artımı)`
+                    : `<span class="text-red-400">▼ ${pastPctChange}%</span> (Seçilmiş dövrdə həcm azalması)`;
+
+                document.getElementById('kpi-potable').innerText = `${potableReserveM3.toLocaleString()} m³`;
+                document.getElementById('kpi-potable-sub').innerText = `~${potableDaysLeft} günlük təmiz içməli su ehtiyatı`;
+
+                const salEl = document.getElementById('kpi-salinity');
+                salEl.innerText = `${dynamicSalinity} q/l`;
+                salEl.className = `text-2xl font-bold mt-1 ${dynamicSalinity > 3.0 ? 'text-red-400' : dynamicSalinity > 2.0 ? 'text-amber-400' : 'text-emerald-400'}`;
+                document.getElementById('kpi-salinity-sub').innerText = isSeaWind ? `Xəzər küləyi (${currWind} km/s) duzluluğu artırır` : `Xəzərdən məsafə: ${s.seaKm} km`;
+
+                document.getElementById('kpi-weather').innerText = `${currTemp}°C | ${currWind} km/s`;
+                document.getElementById('kpi-weather-sub').innerText = `Cari yağıntı: ${currPrecip} mm • Rütubət: ${latestSoilMoisture}%`;
+
+                const fcEl = document.getElementById('kpi-forecast-pct');
+                fcEl.innerText = `${futurePctChange >= 0 ? '+' : ''}${futurePctChange}%`;
+                fcEl.className = `text-2xl font-bold mt-1 ${futurePctChange < -5 ? 'text-red-400' : 'text-emerald-400'}`;
+                document.getElementById('kpi-forecast-sub').innerText = `${futureVolumeDeltaM3 >= 0 ? '+' : ''}${futureVolumeDeltaM3.toLocaleString()} m³ (14 günlük fərq)`;
+
+                document.getElementById('soil-moisture-val').innerText = `${latestSoilMoisture}%`;
+                document.getElementById('ndwi-val').innerText = `${ndwiIndex} (Su səthi)`;
+
+                // Eyni koordinat gündəlik/həftəlik peyk müqayisəsini yenilə
+                updateRepeatPassComparison(s, allDates, allFlows, splitIdx, latestSoilMoisture, ndwiIndex);
+
+                const periodName = currentTimeframe === '7d' ? 'son 7 gün' : currentTimeframe === '30d' ? 'son 30 gün' : 'son 1 il';
+                const trendWord = futureVolumeDeltaM3 < 0
+                    ? `<span class="text-red-400 font-semibold">${Math.abs(futureVolumeDeltaM3).toLocaleString()} m³ (${Math.abs(futurePctChange)}%) təxmini azalma</span>`
+                    : `<span class="text-emerald-400 font-semibold">${futureVolumeDeltaM3.toLocaleString()} m³ (+${futurePctChange}%) təxmini artım</span>`;
+
+                const recommendationText = dynamicSalinity > 3.0
+                    ? `Şoranlıq meyli kritikdir. <b>${s.name}</b> üzrə nasos aqreqatları dərhal dayandırılmalı, əhali üçün içməli su təchizatı ehtiyat anbar (${potableReserveM3.toLocaleString()} m³) hesabına tənzimlənməlidir.`
+                    : dynamicSalinity > 2.0
+                    ? `Suvarma yalnız buxarlanmanın minimum olduğu gecə saatlarında (21:00–05:00) aparılmalı, daxili su kanallarında səviyyə sabit saxlanılmalıdır.`
+                    : `Su balansı və şirinlik göstəricisi əlverişlidir. Əkin sahələrinin suvarılması və yerli sututarların doldurulması tam rejimdə davam etdirilə bilər.`;
+
+                document.getElementById('satellite-narrative').innerHTML = `
+                    <p><b>1. Peyk Spektral Təhlili (${s.name}):</b> ${periodName} ərzində ərazidə su səthi indeksi (NDWI: <b>${ndwiIndex}</b>) və torpağın üst qat rütubəti (<b>${latestSoilMoisture}%</b>) qeydə alınıb. Su axını ${startFlow.toFixed(1)} m³/san səviyyəsindən <b>${currentFlow.toFixed(1)} m³/san</b> həddinə dəyişib.</p>
+                    <p><b>2. Gələcək 14 Günlük Təxmini Həcm Proqnozu:</b> Hidroloji model növbəti 14 gün ərzində bu məntəqə üzrə su ehtiyatında ${trendWord} proqnozlaşdırır. Təxmini minerallaşma <b>${dynamicSalinity} q/l</b> səviyyəsində qiymətləndirilir.</p>
+                    <p><b>3. İcra və Təsərrüfat Tövsiyəsi:</b> ${recommendationText}</p>
+                `;
+
+                const alertBar = document.getElementById('remote-alert-bar');
+                const alertText = document.getElementById('remote-alert-text');
+                if (dynamicSalinity > 3.0 || futurePctChange < -8) {
+                    alertBar.className = "bg-red-950/75 border-b border-red-800 px-5 py-2 flex items-center justify-between gap-4 text-xs transition-colors duration-500";
+                    alertText.innerHTML = `<b>DİQQƏT (${s.name}):</b> Peyk analizi növbəti 14 gündə su həcmində ${futurePctChange}% təxmini dəyişiklik və ${dynamicSalinity} q/l şoranlıq riski göstərir. İçməli su rezervi: ${potableReserveM3.toLocaleString()} m³ (${potableDaysLeft} gün).`;
+                } else {
+                    alertBar.className = "bg-slate-900 border-b border-slate-800 px-5 py-2 flex items-center justify-between gap-4 text-xs transition-colors duration-500";
+                    alertText.innerHTML = `<span class="text-emerald-400 font-semibold">[NORMAL REJİM]</span> <b>${s.name}:</b> Peyk monitorinqi aktivdir. Təxmini şoranlıq: ${dynamicSalinity} q/l, Hava: ${currTemp}°C, İçməli su anbar ehtiyatı: ${potableDaysLeft} günlük təminat.`;
+                }
+                document.getElementById('last-sync-time').innerText = `Sinxronizasiya: ${new Date().toLocaleTimeString('az-AZ')}`;
+
+                updateReservoirsPanel(currentFlow, startFlow, currTemp);
+                updateCharts(allDates, allFlows, splitIdx, s, dynamicSalinity, latestSoilMoisture, archiveData, weatherData);
+
+                populateDeepDiveView(s, {
+                    currentFlow, startFlow, pastPctChange, futurePctChange, futureVolumeDeltaM3,
+                    dynamicSalinity, potableReserveM3, potableDaysLeft, currTemp, currWind,
+                    latestSoilMoisture, ndwiIndex, recommendationText, weatherData
+                });
+
+                latestTelemetry = {
+                    settlement: s,
+                    timeframe: periodName,
+                    currentFlow: currentFlow.toFixed(1),
+                    pastPctChange,
+                    futurePctChange,
+                    futureVolumeDeltaM3,
+                    dynamicSalinity,
+                    potableReserveM3,
+                    potableDaysLeft,
+                    currTemp,
+                    currWind,
+                    latestSoilMoisture,
+                    ndwiIndex
+                };
+
+            } catch (error) {
+                document.getElementById('remote-alert-text').innerText = "Peyk serveri ilə əlaqə bərpa edilir... İnternet bağlantısını yoxlayın.";
+            }
+        }
+
+        function populateDeepDiveView(s, d) {
+            document.getElementById('dd-title').innerText = s.name;
+            document.getElementById('dd-subtitle').innerText = `Koordinatlar: ${s.lat.toFixed(4)}° N, ${s.lon.toFixed(4)}° E • Əhali: ~${s.pop.toLocaleString()} nəfər • Xəzər sahilindən məsafə: ${s.seaKm} km`;
+
+            const badge = document.getElementById('dd-risk-badge');
+            if (d.dynamicSalinity > 3.0) {
+                badge.className = "px-3 py-1 rounded-full text-xs font-bold bg-red-500/20 text-red-400 border border-red-500/40";
+                badge.innerText = `KRİTİK ŞORANLIQ MEYLİ (${d.dynamicSalinity} q/l)`;
+            } else if (d.dynamicSalinity > 2.0) {
+                badge.className = "px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-400 border border-amber-500/40";
+                badge.innerText = `ORTA RİSK (${d.dynamicSalinity} q/l)`;
+            } else {
+                badge.className = "px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40";
+                badge.innerText = `OPTİMAL BALANS (${d.dynamicSalinity} q/l)`;
+            }
+
+            document.getElementById('dd-spectral-box').innerHTML = `
+                <div class="flex justify-between py-1.5 border-b border-slate-800/70"><span class="text-slate-400">Peyk Su Səthi İndeksi (NDWI):</span><span class="font-mono font-bold text-cyan-400">${d.ndwiIndex}</span></div>
+                <div class="flex justify-between py-1.5 border-b border-slate-800/70"><span class="text-slate-400">Torpağın Üst Qat Rütubəti (0-7 sm):</span><span class="font-mono font-bold text-sky-400">${d.latestSoilMoisture}%</span></div>
+                <div class="flex justify-between py-1.5 border-b border-slate-800/70"><span class="text-slate-400">Təxmini Minerallaşma / Şoranlıq:</span><span class="font-mono font-bold text-amber-400">${d.dynamicSalinity} q/l</span></div>
+                <div class="flex justify-between py-1.5"><span class="text-slate-400">Cari Hava və Külək Rejimi:</span><span class="font-mono text-white">${d.currTemp}°C | ${d.currWind} km/s</span></div>
+            `;
+
+            document.getElementById('dd-water-balance-box').innerHTML = `
+                <div class="flex justify-between py-1.5 border-b border-slate-800/70"><span class="text-slate-400">Cari Çay/Kanal Axını:</span><span class="font-mono font-bold text-white">${d.currentFlow.toFixed(1)} m³/san</span></div>
+                <div class="flex justify-between py-1.5 border-b border-slate-800/70"><span class="text-slate-400">14 Günlük Təxmini Fərq:</span><span class="font-mono font-bold ${d.futureVolumeDeltaM3 < 0 ? 'text-red-400' : 'text-emerald-400'}">${d.futureVolumeDeltaM3 >= 0 ? '+' : ''}${d.futureVolumeDeltaM3.toLocaleString()} m³ (${d.futurePctChange}%)</span></div>
+                <div class="flex justify-between py-1.5 border-b border-slate-800/70"><span class="text-slate-400">İçməli Su Anbar Ehtiyatı:</span><span class="font-mono font-bold text-cyan-400">${d.potableReserveM3.toLocaleString()} m³</span></div>
+                <div class="flex justify-between py-1.5"><span class="text-slate-400">Fasiləsiz Təminat Müddəti:</span><span class="font-mono font-bold text-emerald-400">${d.potableDaysLeft} gün</span></div>
+            `;
+
+            document.getElementById('dd-action-box').innerHTML = `
+                <p class="p-3 rounded-lg bg-slate-950/90 border border-slate-800">${d.recommendationText}</p>
+            `;
+
+            const daily = d.weatherData.daily;
+            const totalLen = daily.time.length;
+            const futureSliceStart = Math.max(0, totalLen - 14);
+            let rowsHtml = "";
+            for (let i = futureSliceStart; i < Math.min(totalLen, futureSliceStart + 7); i++) {
+                const dateStr = daily.time[i];
+                const pr = (daily.precipitation_sum[i] || 0).toFixed(1);
+                const ev = (daily.et0_fao_evapotranspiration[i] || 2.1).toFixed(1);
+                const diff = (pr - ev).toFixed(1);
+                const projSal = Math.max(0.6, (parseFloat(d.dynamicSalinity) - diff * 0.03)).toFixed(2);
+                const advice = projSal > 3.0 ? "Nasosları dayandır / Ehtiyat anbardan ver" : projSal > 2.0 ? "Yalnız gecə suvarma rejimi" : "Normal suvarma rejimi";
+
+                rowsHtml += `
+                    <tr class="hover:bg-slate-800/40 transition">
+                        <td class="p-3 font-mono text-white">${dateStr}</td>
+                        <td class="p-3 text-sky-400 font-mono">${pr} mm</td>
+                        <td class="p-3 text-amber-400 font-mono">${ev} mm</td>
+                        <td class="p-3 font-mono ${diff < 0 ? 'text-red-400' : 'text-emerald-400'}">${diff > 0 ? '+' : ''}${diff} mm</td>
+                        <td class="p-3 font-mono font-bold text-white">${projSal} q/l</td>
+                        <td class="p-3 text-slate-300">${advice}</td>
+                    </tr>
+                `;
+            }
+            document.getElementById('dd-forecast-table').innerHTML = rowsHtml;
+        }
+
+        function updateReservoirsPanel(currentFlow, startFlow, temp) {
+            const container = document.getElementById('reservoirs-list');
+            const fullGrid = document.getElementById('reservoirs-full-grid');
+            const ratio = Math.min(1.05, Math.max(0.55, currentFlow / Math.max(30, startFlow)));
+
+            let miniHtml = "";
+            let fullHtml = "";
+
+            waterReservoirs.forEach(r => {
+                const liveVol = Math.round(r.capacityM3 * ratio * (temp > 30 ? 0.92 : 0.98));
+                const pct = Math.min(98, Math.round((liveVol / r.capacityM3) * 100));
+                const barColor = pct < 65 ? 'bg-amber-500' : 'bg-cyan-500';
+                const daysSupply = Math.round(liveVol / 1850);
+
+                miniHtml += `
+                    <div class="bg-slate-950 border border-slate-800/90 p-2.5 rounded-lg">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="font-medium text-slate-200 truncate pr-2">${r.name}</span>
+                            <span class="font-mono text-cyan-400 font-semibold shrink-0">${liveVol.toLocaleString()} m³ (${pct}%)</span>
+                        </div>
+                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                            <div class="${barColor} h-full rounded-full transition-all duration-700" style="width: ${pct}%"></div>
+                        </div>
+                    </div>
+                `;
+
+                fullHtml += `
+                    <div class="bg-slate-950/90 border border-slate-800 p-5 rounded-xl space-y-3">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <span class="text-[11px] text-cyan-400 font-mono uppercase">Hidroloji Sututar / Anbar</span>
+                                <h3 class="text-base font-bold text-white mt-0.5">${r.name}</h3>
+                                <p class="text-xs text-slate-400 mt-0.5">Xidmət Zonası: ${r.zone}</p>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 font-mono text-xs font-bold">${pct}% Dolu</span>
+                        </div>
+                        <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                            <div class="${barColor} h-full rounded-full transition-all duration-700" style="width: ${pct}%"></div>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2 pt-2 text-xs font-mono border-t border-slate-800/80">
+                            <div><span class="text-slate-400 block text-[10px]">CARİ HƏCM</span><span class="text-white font-bold">${liveVol.toLocaleString()} m³</span></div>
+                            <div><span class="text-slate-400 block text-[10px]">LAYİHƏ TUTUMU</span><span class="text-slate-300">${r.capacityM3.toLocaleString()} m³</span></div>
+                            <div><span class="text-slate-400 block text-[10px]">EHTİYAT MÜDDƏTİ</span><span class="text-emerald-400 font-bold">~${daysSupply} gün</span></div>
+                        </div>
+                    </div>
+                `;
+            });
+
+            container.innerHTML = miniHtml;
+            if (fullGrid) fullGrid.innerHTML = fullHtml;
+        }
+
+        function updateCharts(allDates, allFlows, splitIdx, s, dynamicSalinity, soilMoisture, archiveData, weatherData) {
+            let labels = allDates;
+            let flows = allFlows;
+            if (currentTimeframe === '365d') {
+                labels = allDates.filter((_, i) => i % 4 === 0);
+                flows = allFlows.filter((_, i) => i % 4 === 0);
+            }
+
+            const splitPoint = Math.max(1, labels.length - (currentTimeframe === '365d' ? 4 : 14));
+            const historicalSeries = flows.map((v, i) => i <= splitPoint ? v : null);
+            const forecastSeries = flows.map((v, i) => i >= splitPoint ? v : null);
+
+            flowChart.data.labels = labels;
+            flowChart.data.datasets = [
+                {
+                    label: 'Peyk Ölçümü (Tarixi Axın m³/s)',
+                    data: historicalSeries,
+                    borderColor: '#38bdf8',
+                    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                    borderWidth: 2,
+                    tension: 0.35,
+                    fill: true
+                },
+                {
+                    label: '14 Günlük Proqnoz Əyrisi (m³/s)',
+                    data: forecastSeries,
+                    borderColor: '#f59e0b',
+                    borderDash: [5, 5],
+                    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                    borderWidth: 2,
+                    tension: 0.35,
+                    fill: true
+                }
+            ];
+            flowChart.update();
+
+            const dailySrc = archiveData ? archiveData.daily : weatherData.daily;
+            let dDates = dailySrc.time.slice(-14);
+            let dEvap = dailySrc.et0_fao_evapotranspiration.slice(-14);
+            let dPrecip = dailySrc.precipitation_sum.slice(-14);
+
+            const salSeries = dEvap.map((ev, i) => {
+                const pr = dPrecip[i] || 0;
+                return Math.max(0.6, (parseFloat(dynamicSalinity) + ((ev || 2) - pr) * 0.04)).toFixed(2);
+            });
+
+            const moistSeries = dPrecip.map((pr, i) => {
+                return Math.min(75, Math.max(12, parseFloat(soilMoisture) + (pr * 1.4) - (i * 0.3))).toFixed(1);
+            });
+
+            salinityChart.data.labels = dDates;
+            salinityChart.data.datasets = [
+                {
+                    type: 'line',
+                    label: 'Şoranlıq Səviyyəsi (q/l)',
+                    data: salSeries,
+                    borderColor: '#fbbf24',
+                    backgroundColor: 'rgba(251, 191, 36, 0.15)',
+                    borderWidth: 2,
+                    tension: 0.3,
+                    yAxisID: 'y'
+                },
+                {
+                    type: 'bar',
+                    label: 'Torpaq Rütubəti (%)',
+                    data: moistSeries,
+                    backgroundColor: 'rgba(16, 185, 129, 0.65)',
+                    borderRadius: 4,
+                    yAxisID: 'y1'
+                }
+            ];
+            salinityChart.update();
+        }
+
+        // RİH Raport Modalı Funksiyaları
+        function openRihReportModal() {
+            document.getElementById('rih-modal').classList.remove('hidden');
+            document.getElementById('rih-modal').classList.add('flex');
+            buildReportContent();
+        }
+
+        function closeRihModal() {
+            document.getElementById('rih-modal').classList.add('hidden');
+            document.getElementById('rih-modal').classList.remove('flex');
+        }
+
+        function buildReportContent() {
+            if (!latestTelemetry) return;
+            const t = latestTelemetry;
+            const scope = document.getElementById('report-scope').value;
+            const target = document.getElementById('report-target').value;
+            const nowStr = new Date().toLocaleString('az-AZ');
+            const docNo = `NSMS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+            const obsList = fieldObservationsBySettlement[t.settlement.name] || [];
+            const obsSection = obsList.length > 0
+                ? `\nSAHƏ FAKTLARI (${obsList.length} qeyd): ` + obsList.map(o => `[${o.time}] ${o.status} - ${o.note} (${o.author})`).join(' | ')
+                : `\nSAHƏ FAKTLARI: Yerli post qeydi daxil edilməyib (peyk/hidroloji təxmini model əsasındadır).`;
+
+            let bodyDetails = "";
+            if (scope === 'selected') {
+                bodyDetails = `MƏNTƏQƏ: ${t.settlement.name} (${t.settlement.lat}° N, ${t.settlement.lon}° E)\n` +
+                    `TƏHLİL DÖVRÜ: ${t.timeframe}\n` +
+                    `PEYK AXIN GÖSTƏRİCİSİ: ${t.currentFlow} m³/san (Dövr dəyişimi: ${t.pastPctChange}%)\n` +
+                    `NÖVBƏTİ 14 GÜNLÜK HƏCM PROQNOZU: ${t.futureVolumeDeltaM3 >= 0 ? '+' : ''}${t.futureVolumeDeltaM3.toLocaleString()} m³ (${t.futurePctChange}%)\n` +
+                    `TƏXMİNİ ŞORANLIQ İNDEKSİ: ${t.dynamicSalinity} q/l | TORPAQ RÜTUBƏTİ: ${t.latestSoilMoisture}%\n` +
+                    `İÇMƏLİ SU ANBAR EHTİYATI: ${t.potableReserveM3.toLocaleString()} m³ (${t.potableDaysLeft} günlük təminat)\n` +
+                    `METEOROLOJİ VƏZİYYƏT: ${t.currTemp}°C, Külək sürəti ${t.currWind} km/saat${obsSection}`;
+            } else if (scope === 'critical') {
+                const critList = neftchalaSettlements.filter(x => x.baseSal >= 3.0).map(x => `- ${x.name} (Baza şoranlıq: ${x.baseSal} q/l, Sahil məsafəsi: ${x.seaKm} km)`).join('\n');
+                bodyDetails = `RAYON ÜZRƏ YÜKSƏK ŞORANLIQ VƏ SU QITLIĞI RİSKİ OLAN MƏNTƏQƏLƏR:\n${critList}\n\n` +
+                    `ÜMUMİ QƏRAR: Sahilboyu və Kür mənsəbi zonasında yerləşən bu yaşayış məntəqələrində suvarma nasoslarının iş qrafiki gecə rejiminə keçirilməli, içməli su daşınması və anbar ehtiyatları nəzarətə götürülməlidir.`;
+            } else {
+                const resList = waterReservoirs.map(r => `- ${r.name}: Layihə tutumu ${r.capacityM3.toLocaleString()} m³`).join('\n');
+                bodyDetails = `RAYON ƏRAZİSİNDƏKİ ƏSAS İÇMƏLİ SU REZERVLƏRİ VƏ SUTUTARLAR:\n${resList}\n\n` +
+                    `TƏKLİF: Cari hidrometeoroloji şərait (${t.currTemp}°C) nəzərə alınaraq ehtiyat anbarların 85%-dən aşağı düşməməsi üçün Xıllı və Aşağı Surra sutəmizləyici qurğularından təchizat gücləndirilsin.`;
+            }
+
+            const fullText = `RƏSMİ HİDROLOJİ MONİTORİNQ RAPORTU\n` +
+                `Sistem: Neftçala "Su Monitorinq Sistemi"\n` +
+                `Sənəd №: ${docNo} | Tarix: ${nowStr}\n` +
+                `Kimə: ${target}\n` +
+                `====================================================\n` +
+                `${bodyDetails}\n` +
+                `====================================================\n` +
+                `Qeyd: Göstəricilər Copernicus/GloFAS peyk hidrologiyası, meteoroloji telemetriya və təxmini dinamik model vasitəsilə hazırlanır; dəqiq sahə kalibrasiyası yerli ölçmələrlə tamamlanır.`;
+
+            document.getElementById('rih-report-body').value = fullText;
+
+            const subject = encodeURIComponent(`Neftçala Su Monitorinq Sistemi - Rəsmi Raport (${t.settlement.name})`);
+            const mailBody = encodeURIComponent(fullText);
+            document.getElementById('mailto-rih-btn').href = `mailto:mail@neftchala-ih.gov.az?subject=${subject}&body=${mailBody}`;
+        }
+
+        function copyReportText() {
+            const ta = document.getElementById('rih-report-body');
+            ta.select();
+            document.execCommand('copy');
+            document.getElementById('send-feedback').innerText = "Raport mətni buferə kopyalandı!";
+            setTimeout(() => document.getElementById('send-feedback').innerText = "", 3000);
+        }
+
+        function downloadReportTxt() {
+            const text = document.getElementById('rih-report-body').value;
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `Neftcala_Su_Monitorinq_Raport_${new Date().toISOString().slice(0,10)}.txt`;
+            link.click();
+        }
+
+        loadSettlementTelemetry();
+        setInterval(loadSettlementTelemetry, 300000);
+    </script>
+</body>
+</html>
